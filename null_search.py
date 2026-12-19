@@ -231,6 +231,13 @@ def main() -> int:
         hashlib.sha256(args.dictionary.read_bytes()).hexdigest()
         if args.dictionary is not None else None
     )
+    language_model_hashes = {
+        name: (
+            hashlib.sha256((source_root / name).read_bytes()).hexdigest()
+            if (source_root / name).is_file() else None
+        )
+        for name in (lp.NGRAM_MODEL_NAME, lp.QUADGRAM_MODEL_NAME)
+    }
     expected = {
         "experiment": "LP17 full-search randomized-transcription null model",
         "source_sha256": source_hash,
@@ -242,6 +249,7 @@ def main() -> int:
         "beam_width": args.beam_width,
         "seed": args.seed,
         "dictionary_sha256": dictionary_hash,
+        "language_model_sha256": language_model_hashes,
     }
 
     if args.resume:
