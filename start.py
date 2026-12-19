@@ -46,6 +46,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from lp17_experimental import experimental_transforms
+
 try:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
@@ -97,11 +99,11 @@ class CoalescingEventQueue:
 
 
 APP_NAME = "LP17"
-APP_VERSION = "2.6"
-SEARCH_DEPTH = 10
-BEAM_WIDTH = 24
+APP_VERSION = "2.7"
+SEARCH_DEPTH = 3
+BEAM_WIDTH = 40
 UI_POLL_MS = 50
-MAX_WORKERS = 2
+MAX_WORKERS = 5
 CHECKPOINT_NAME = "lp17_checkpoint.json"
 MAX_KEY_LENGTH = 1000
 NGRAM_MODEL_NAME = "english_ngram_model.json.gz"
@@ -1121,6 +1123,10 @@ def _generic_rune_transforms(values: Sequence[int], extra_keys: Sequence[str] = 
             transformed = _columnar_decrypt([str(int(x)) for x in values], width, rev)
             yield f"GP columnar width={width} reverse={int(rev)}", [int(x) for x in transformed]
 
+    # 60 additional experimental hypotheses live in a separate module so that
+    # each can be audited, enabled, benchmarked, and disabled independently.
+    yield from experimental_transforms(values)
+
 
 
 def _quick_rune_score(values: Sequence[int]) -> float:
@@ -1988,12 +1994,13 @@ def _select_initial_beam(roots: Sequence[Candidate], width: int) -> List[Candida
     """Сохраняет несколько ветвей каждого семейства, не позволяя affine поглотить весь луч."""
     ranked = _dedupe_candidates(roots, max(width * 8, len(roots)))
     prefixes = (
-        ("Исходная", 1), ("GPCHAIN affine28", 8), ("GPCHAIN dlog", 4),
-        ("GP Hillclimb", 6), ("GP substitution", 1),
-        ("Аффинный mod29", 6), ("GP prime-affine", 4),
-        ("GP значения", 3), ("Разности соседних", 3),
-        ("исторический", 4), ("накопленная сумма", 2),
-        ("Столбцовая", 5), ("Rail Fence", 4), ("Обратный", 1),
+        ("Исходная", 1), ("AUTO KEY", 6), ("EXACT KEY", 2),
+        ("GPCHAIN affine28", 5), ("GPCHAIN dlog", 3),
+        ("GP Hillclimb", 4), ("GP substitution", 1),
+        ("Аффинный mod29", 4), ("GP prime-affine", 3),
+        ("GP значения", 2), ("Разности соседних", 2),
+        ("исторический", 2), ("накопленная сумма", 1),
+        ("Столбцовая", 2), ("Rail Fence", 2), ("Обратный", 1),
     )
     chosen: List[Candidate] = []
     used: Set[bytes] = set()
