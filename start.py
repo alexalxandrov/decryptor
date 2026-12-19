@@ -44,6 +44,7 @@ import threading
 import time
 import traceback
 import uuid
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -100,7 +101,7 @@ class CoalescingEventQueue:
 
 
 APP_NAME = "LP17"
-APP_VERSION = "2.7"
+APP_VERSION = "2.8"
 SEARCH_DEPTH = 3
 BEAM_WIDTH = 40
 UI_POLL_MS = 50
@@ -448,6 +449,49 @@ def parse_runes(text: str) -> Tuple[List[int], List[str]]:
         else:
             unknown.append(ch)
     return indices, unknown
+
+
+def normalize_transcription(text: str) -> str:
+    """Canonicalizes Unicode and line endings without discarding page layout."""
+    return unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
+
+
+def transcription_fingerprint(text: str) -> str:
+    """Hash includes separators, word groups, line breaks and punctuation."""
+    return hashlib.sha256(normalize_transcription(text).encode("utf-8")).hexdigest()
+
+
+def transcription_group_lengths(text: str) -> Tuple[int, ...]:
+    """Returns rune counts of non-empty groups separated by source punctuation/spacing."""
+    lengths: List[int] = []
+    current = 0
+    for ch in text:
+        if ch in RUNE_TO_INDEX:
+            current += 1
+        elif ch in "-./ \t\r\n|:;,_()[]{}":
+            if current:
+                lengths.append(current)
+                current = 0
+    if current:
+        lengths.append(current)
+    return tuple(lengths)
+
+
+def _group_offsets(group_lengths: Sequence[int]):
+    offset = 0
+    for length in group_lengths:
+        size = int(length)
+        if size > 0:
+            yield offset, size
+            offset += size
+
+
+def grouped_rune_text(values: Sequence[int], group_lengths: Sequence[int]) -> str:
+    """Transliterates rune values while retaining the original group boundaries."""
+    if not group_lengths or sum(int(x) for x in group_lengths) != len(values):
+        return _rune_to_text(values)
+    return " ".join(_rune_to_text(values[offset:offset + size])
+                    for offset, size in _group_offsets(group_lengths))
 
 
 def letters_only(text: str) -> str:
@@ -868,16 +912,18 @@ def _key_to_rune_values(key: str) -> List[int]:
 
 
 def _rune_vigenere_decrypt(values: Sequence[int], key: Sequence[int], mode: str = "vig",
-                           f_skip: bool = False, collision_skip: bool = False) -> List[int]:
+                           f_skip: bool = False, collision_skip: bool = False,
+                           skip_positions: Optional[Set[int]] = None) -> List[int]:
     if not key:
         return list(values)
     out: List[int] = []
     ki = 0
     previous: Optional[int] = None
-    for c in values:
-        c = int(c) % 29
-        if f_skip and c == 0:
-            plain = 0
+    for position, c0 in enumerate(values):
+        c = int(c0) % 29
+        skip_current = (position in skip_positions) if skip_positions is not None else (f_skip and c == 0)
+        if skip_current:
+            plain = c
         else:
             k = int(key[ki % len(key)]) % 29
             if mode == "vig":
@@ -1562,8 +1608,8 @@ def _generic_rune_transforms(values: Sequence[int], extra_keys: Sequence[str] = 
 
 
 
-def _quick_rune_score(values: Sequence[int]) -> float:
-    """Дешёвая функция цели для оптимизаторов ключа: биграммы/триграммы + quadgram."""
+def _quick_rune_score(values: Sequence[int], group_lengths: Optional[Sequence[int]] = None) -> float:
+    """Fast language score, optionally adding evidence from preserved source boundaries."""
     text = letters_only(_rune_to_text(values))
     if len(text) < 3:
         return 0.0
@@ -1573,6 +1619,13 @@ def _quick_rune_score(values: Sequence[int]) -> float:
     score = 42.0 * bg + 58.0 * tg
     if model is not None:
         score = 0.25 * score + 0.75 * model
+    if group_lengths and sum(int(x) for x in group_lengths) == len(values):
+        grouped = [letters_only(_rune_to_text(values[pos:pos + size])).lower()
+                   for pos, size in _group_offsets(group_lengths)]
+        total_letters = sum(len(word) for word in grouped)
+        known_letters = sum(len(word) for word in grouped if word in _WORKER_WORDS)
+        boundary_coverage = known_letters / max(1, total_letters)
+        score = 0.82 * score + 18.0 * boundary_coverage
     return score
 
 
@@ -1580,7 +1633,9 @@ def _rune_vigenere_hillclimb(values: Sequence[int], period: int, mode: str,
                              f_skip: bool = False, collision_skip: bool = False,
                              sweeps: int = 1, seed: Optional[int] = None,
                              progress_callback=None, initial_key: Optional[Sequence[int]] = None,
-                             start_position: int = 0) -> Tuple[List[int], List[int], int]:
+                             start_position: int = 0,
+                             skip_positions: Optional[Set[int]] = None,
+                             group_lengths: Optional[Sequence[int]] = None) -> Tuple[List[int], List[int], int]:
     """Coordinate hill-climb по ключу Z29; возвращает plaintext, ключ, число проб."""
     if not values or period < 1:
         return list(values), [], 0
@@ -1591,8 +1646,9 @@ def _rune_vigenere_hillclimb(values: Sequence[int], period: int, mode: str,
            else [rng.randrange(29) for _ in range(period)])
     if len(key) < period:
         key.extend(rng.randrange(29) for _ in range(period - len(key)))
-    current = _rune_vigenere_decrypt(values, key, mode, f_skip, collision_skip)
-    current_score = _quick_rune_score(current)
+    current = _rune_vigenere_decrypt(values, key, mode, f_skip, collision_skip,
+                                     skip_positions=skip_positions)
+    current_score = _quick_rune_score(current, group_lengths)
     attempts = 1
     for sweep_index in range(max(1, sweeps)):
         changed = False
@@ -1604,8 +1660,9 @@ def _rune_vigenere_hillclimb(values: Sequence[int], period: int, mode: str,
             for candidate_key in range(29):
                 trial_key = list(key)
                 trial_key[pos] = candidate_key
-                trial_plain = _rune_vigenere_decrypt(values, trial_key, mode, f_skip, collision_skip)
-                trial_score = _quick_rune_score(trial_plain)
+                trial_plain = _rune_vigenere_decrypt(values, trial_key, mode, f_skip, collision_skip,
+                                                     skip_positions=skip_positions)
+                trial_score = _quick_rune_score(trial_plain, group_lengths)
                 attempts += 1
                 if trial_score > best_score:
                     best_value, best_plain, best_score = candidate_key, trial_plain, trial_score
@@ -2592,7 +2649,7 @@ def _auto_key_modes() -> Tuple[Tuple[str, bool, bool], ...]:
 
 def _auto_key_search(values: Sequence[int], source_hash: str, checkpoint_path: Path,
                      stop_event: threading.Event, out_queue: queue.Queue,
-                     state: dict) -> Tuple[List[Candidate], bool, int]:
+                     state: dict, group_lengths: Optional[Sequence[int]] = None) -> Tuple[List[Candidate], bool, int]:
     """Поиск неизвестного ключа: точный короткий перебор + длинный эвристический.
 
     Полный ключевой перебор имеет размер 29^L. Длины 1..3 проверяются
@@ -2650,7 +2707,7 @@ def _auto_key_search(values: Sequence[int], source_hash: str, checkpoint_path: P
                     key = _base29_key(key_number, period)
                     plain = _rune_vigenere_decrypt(values, key, mode, f_skip, collision_skip)
                     latest_plain = plain
-                    score = _quick_rune_score(plain)
+                    score = _quick_rune_score(plain, group_lengths)
                     operations += 1
                     batch_ops += 1
                     report_ops += 1
@@ -2733,7 +2790,7 @@ def _auto_key_search(values: Sequence[int], source_hash: str, checkpoint_path: P
                 _save_checkpoint(checkpoint_path, state)
                 return [], False, operations
 
-            restarts = 1
+            restarts = 3
             local_best_score = float("-inf")
             local_best_plain: List[int] = list(values)
             local_best_key: List[int] = []
@@ -2741,7 +2798,7 @@ def _auto_key_search(values: Sequence[int], source_hash: str, checkpoint_path: P
             reported_total = 0
             last_progress_at = time.monotonic()
             for restart in range(restarts):
-                seed = 33010000 + mi * 100000 + period * 100 + restart
+                seed = 33010000 + mi * 100000 + period * 100 + restart + int(state.get("seed_salt", 0))
                 reported_restart = 0
                 live_resume = (state.get("key_live_period") == period and
                                state.get("key_live_mode") == mi and
@@ -2780,9 +2837,9 @@ def _auto_key_search(values: Sequence[int], source_hash: str, checkpoint_path: P
                     return should_stop
 
                 plain, key, trials = _rune_vigenere_hillclimb(
-                    values, period, mode, f_skip, collision_skip, sweeps=1, seed=seed,
+                    values, period, mode, f_skip, collision_skip, sweeps=2, seed=seed,
                     progress_callback=report_hillclimb, initial_key=initial_key,
-                    start_position=start_position)
+                    start_position=start_position, group_lengths=group_lengths)
                 trials_total += trials
                 if stop_event.is_set():
                     operations += trials_total
@@ -2799,7 +2856,7 @@ def _auto_key_search(values: Sequence[int], source_hash: str, checkpoint_path: P
                                   "key_live_values": list(key), "key_max_period": max_period})
                     _save_checkpoint(checkpoint_path, state)
                     return [], False, operations
-                score = _quick_rune_score(plain)
+                score = _quick_rune_score(plain, group_lengths)
                 if score > local_best_score:
                     local_best_score = score
                     local_best_plain = plain
@@ -2842,6 +2899,93 @@ def _auto_key_search(values: Sequence[int], source_hash: str, checkpoint_path: P
         _save_checkpoint(checkpoint_path, state)
 
     all_best = _load_key_candidate_ledger(ledger_path)
+    f_positions = [i for i, value in enumerate(values) if int(value) % 29 == 0]
+    mask_candidates = []
+    seen_keys = set()
+    for candidate in sorted(all_best, key=lambda item: item.score, reverse=True):
+        match = re.search(r"key=([%s]+)" % re.escape(RUNE_ALPHABET), candidate.path)
+        mode_match = re.search(r"(?:AUTO|EXACT) KEY (VIG|BEAUFORT|VARIANT)", candidate.path)
+        if not match or not mode_match:
+            continue
+        key_values = tuple(RUNE_TO_INDEX[ch] for ch in match.group(1))
+        identity = (mode_match.group(1).lower(), key_values)
+        if identity in seen_keys:
+            continue
+        seen_keys.add(identity)
+        mask_candidates.append((mode_match.group(1).lower(), key_values,
+                                "collision=1" in candidate.path))
+        if len(mask_candidates) >= 12:
+            break
+
+    if state.get("key_phase") != "fmask_done":
+        if state.get("key_phase") != "fmask":
+            state.update({"stage": "keysearch", "status": "running",
+                          "key_phase": "fmask", "key_mode_index": len(modes),
+                          "fmask_candidate_index": 0, "fmask_index": 0, "fmask_best": [],
+                          "fmask_source_positions": f_positions,
+                          "key_candidates_file": ledger_path.name})
+            _save_checkpoint(checkpoint_path, state)
+        candidate_index = int(state.get("fmask_candidate_index", 0))
+        mask_index = int(state.get("fmask_index", 0))
+        best_masks = list(state.get("fmask_best", []))
+        mask_count = 1 << len(f_positions)
+        out_queue.put(("progress", 0, [], [],
+                       f"F-interrupter: полный перебор {mask_count:,} позиционных масок".replace(",", " ")))
+        for ci in range(candidate_index, len(mask_candidates)):
+            mode, key_values, collision = mask_candidates[ci]
+            first_mask = mask_index if ci == candidate_index else 0
+            last_reported_mask = first_mask
+            for mask in range(first_mask, mask_count):
+                if stop_event.is_set():
+                    state.update({"stage": "keysearch", "status": "paused",
+                                  "key_phase": "fmask", "fmask_candidate_index": ci,
+                                  "fmask_index": mask, "fmask_best": best_masks,
+                                  "key_candidates_file": ledger_path.name})
+                    _save_checkpoint(checkpoint_path, state)
+                    return [], False, operations
+                skipped = {f_positions[bit] for bit in range(len(f_positions))
+                           if mask & (1 << bit)}
+                plain = _rune_vigenere_decrypt(values, key_values, mode,
+                                               collision_skip=collision,
+                                               skip_positions=skipped)
+                score = _quick_rune_score(plain, group_lengths)
+                operations += 1
+                if len(best_masks) < 32 or score > min(float(x["quick_score"]) for x in best_masks):
+                    label = (f"AUTO KEY FMASK {mode.upper()} period={len(key_values)} "
+                             f"mask={mask:04X} skipped={','.join(str(x) for x in sorted(skipped))} "
+                             f"key={''.join(RUNE_ALPHABET[x] for x in key_values)}")
+                    best_masks.append({"text": _rune_to_text(plain), "path": label,
+                                       "rune_values": list(plain), "quick_score": score,
+                                       "mask": mask})
+                    best_masks = sorted(best_masks, key=lambda x: float(x["quick_score"]), reverse=True)[:32]
+                if (mask + 1) % 256 == 0 or mask + 1 == mask_count:
+                    batch_delta = mask + 1 - last_reported_mask
+                    state.update({"stage": "keysearch", "status": "running",
+                                  "key_phase": "fmask", "fmask_candidate_index": ci,
+                                  "fmask_index": mask + 1, "fmask_best": best_masks,
+                                  "key_operations_total": int(state.get("key_operations_total", 0)) + batch_delta,
+                                  "key_candidates_file": ledger_path.name})
+                    _save_checkpoint(checkpoint_path, state)
+                    out_queue.put(("progress", batch_delta, [], [],
+                                   f"F-mask {ci + 1}/{len(mask_candidates)}: {mask + 1:,}/{mask_count:,}".replace(",", " ")))
+                    last_reported_mask = mask + 1
+            mask_index = 0
+            state.update({"fmask_candidate_index": ci + 1, "fmask_index": 0,
+                          "fmask_best": best_masks})
+            _save_checkpoint(checkpoint_path, state)
+
+        for rank, item in enumerate(best_masks):
+            candidate = _candidate(item["text"], item["path"], item["rune_values"])
+            data = dict(candidate.__dict__)
+            data["quick_score"] = float(item["quick_score"])
+            _append_key_candidate(ledger_path, f"fmask:{rank}:{item['mask']}", data)
+        state.update({"stage": "keysearch", "status": "running",
+                      "key_phase": "fmask_done", "fmask_candidate_index": len(mask_candidates),
+                      "fmask_index": 0, "fmask_best": best_masks,
+                      "key_candidates_file": ledger_path.name})
+        _save_checkpoint(checkpoint_path, state)
+        all_best = _load_key_candidate_ledger(ledger_path)
+
     state.update({"stage": "keys_done", "status": "running",
                   "key_phase": "done", "key_candidates_file": ledger_path.name,
                   "key_mode_index": len(modes), "key_period": exact_max + 1,
@@ -2865,8 +3009,12 @@ def run_search(raw_text: str, depth: int, beam_width: int, workers: int,
             raise ValueError("В исходном поле есть неизвестные символы: " + " ".join(sorted(set(unknown))))
         if len(indices) < 10:
             raise ValueError("Нужно не менее 10 рун для осмысленного поиска.")
-        source_hash = hashlib.sha256("".join(RUNE_ALPHABET[i] for i in indices).encode("utf-8")).hexdigest()
-        out_queue.put(("started", len(indices), source_hash, "Проверка исходных данных пройдена"))
+        source_hash = transcription_fingerprint(raw_text)
+        group_lengths = transcription_group_lengths(raw_text)
+        if group_lengths and sum(group_lengths) != len(indices):
+            raise ValueError("Границы групп не совпадают с количеством рун.")
+        out_queue.put(("started", len(indices), source_hash,
+                       f"Проверка исходных данных пройдена; групп: {len(group_lengths)}"))
 
         # Словарь мог включать CMUdict/TextBlob (сотни тысяч записей).
         # Он загружается здесь, в фоне, а не в обработчике Tkinter-кнопки.
@@ -2875,7 +3023,8 @@ def run_search(raw_text: str, depth: int, beam_width: int, workers: int,
             active_words = _load_extra_words(dictionary_path)
         _init_words_for_thread(active_words)
 
-        depth = max(1, min(SEARCH_DEPTH, int(depth)))
+        # GUI defaults remain shallow; the CLI long-run mode can request up to 1,000 layers.
+        depth = max(1, min(1000, int(depth)))
         extra_keys = (manual_key,) if manual_key else ()
         model_dir = Path(__file__).resolve().parent
         trained_model = model_dir / NGRAM_MODEL_NAME
@@ -2888,7 +3037,9 @@ def run_search(raw_text: str, depth: int, beam_width: int, workers: int,
         saved = _load_checkpoint(cp_path) if resume else None
         if not saved or saved.get("source_hash") != source_hash or saved.get("status") == "done":
             saved = {"source_hash": source_hash, "stage": "root", "depth": depth,
-                     "beam_width": beam_width, "status": "running", "total_operations": 0,
+                     "beam_width": beam_width, "group_lengths": list(group_lengths),
+                     "seed_salt": time.time_ns() % 1_000_000_000,
+                     "status": "running", "total_operations": 0,
                      "key_mode_index": 0, "key_period": 1, "key_mode_best": {}}
         if int(saved.get("depth", depth)) != depth:
             # Продолжать сохранённое состояние можно только с исходной конфигурацией.
@@ -2930,7 +3081,8 @@ def run_search(raw_text: str, depth: int, beam_width: int, workers: int,
 
             if stage != "keys_done":
                 key_candidates, key_complete, key_ops = _auto_key_search(
-                    indices, source_hash, cp_path, stop_event, out_queue, saved)
+                    indices, source_hash, cp_path, stop_event, out_queue, saved,
+                    group_lengths=group_lengths)
                 total_operations += key_ops
                 if not key_complete:
                     saved["status"] = "paused"
@@ -3880,9 +4032,20 @@ def self_test() -> int:
               all(p % d for d in range(2, int(math.sqrt(p)) + 1)) for p in GP_PRIMES))
     indices, unknown = parse_runes(PAGE17_DEFAULT)
     check("контрольная транскрипция страницы 17: 262 руны", len(indices) == 262)
+    page_groups = transcription_group_lengths(PAGE17_DEFAULT)
+    check("структура транскрипции сохраняет 65 групп и все 262 руны",
+          len(page_groups) == 65 and sum(page_groups) == len(indices))
+    check("структурный SHA-256 различает расстановку разделителей",
+          transcription_fingerprint("ᚠ-ᚢ") != transcription_fingerprint("ᚠᚢ"))
+    check("нормализация транскрипции сохраняет переносы строк",
+          transcription_fingerprint("ᚠ\nᚢ") != transcription_fingerprint("ᚠᚢ"))
+    check("построение текста по группам сохраняет исходные границы",
+          grouped_rune_text([3, 4, 5], [1, 2]) == "O RC")
     check("каталог данных расположен рядом со скриптом",
           data_directory() == Path(__file__).resolve().parent)
     check("в контрольной транскрипции нет неизвестных знаков", not unknown)
+    check("парсер принимает табуляцию и переносы строк как разделители",
+          parse_runes("ᚠ\tᚢ\nᚦ") == ([0, 1, 2], []))
     roots, root_ops = _root_candidates(indices)
     check("стартовый слой сохраняет исходную транслитерацию и считает операции",
           root_ops >= 800 and any(c.path == "Исходная транслитерация GP" for c in roots))
@@ -4030,10 +4193,24 @@ def self_test() -> int:
     check("остановка hill-climb сохраняет ключ и позицию для продолжения",
           stop_calls == [1, 2] and len(paused_key) == 3 and resumed_trials > 1 and
           len(resumed_plain) == len(gp_plain))
+    f_positions = [i for i, value in enumerate(indices) if value == 0]
+    check("страница 17 содержит 14 позиций руны F",
+          len(f_positions) == 14)
+    check("пространство позиционных F-масок содержит 16 384 варианта",
+          (1 << len(f_positions)) == 16384)
+    mask_test_values = [1, 0, 2, 0, 3]
+    mask_test_plain = _rune_vigenere_decrypt(mask_test_values, [4, 5, 6], "vig",
+                                             skip_positions={1, 3})
+    check("позиционная F-маска пропускает только выбранные позиции и не сдвигает ключ",
+          mask_test_plain == [26, 0, 26, 0, 26])
+    check("структурная оценка принимает разбивку транскрипции LP17",
+          0.0 <= _quick_rune_score(indices, page_groups) <= 100.0)
     check("короткая метка метода не превышает 10 символов",
           len(short_operation_code("BEAUFORT period=1000 F-INTERRUPT")) <= 10)
-    check("глубина поиска по умолчанию ограничена тремя слоями",
+    check("глубина GUI по умолчанию остаётся три слоя",
           SEARCH_DEPTH == 3 and BEAM_WIDTH == 40 and MAX_WORKERS == 5)
+    check("движок допускает глубину длительного CLI-поиска",
+          1000 > SEARCH_DEPTH)
     check("счётчик ключевых материалов не допускает длину выше 1000",
           MAX_KEY_LENGTH == 1000)
 
@@ -4182,12 +4359,110 @@ def self_test() -> int:
     return 1 if failures else 0
 
 
+def run_long_search_cli(hours: float, workers: int = MAX_WORKERS,
+                        beam_width: int = BEAM_WIDTH, resume: bool = False,
+                        input_path: Optional[str] = None,
+                        dictionary_path: Optional[str] = None) -> int:
+    """Runs a restartable, time-bounded search from the terminal."""
+    if not math.isfinite(hours) or hours <= 0:
+        raise ValueError("--long-run-hours must be a positive finite number.")
+    folder = data_directory()
+    raw_text = Path(input_path).read_text(encoding="utf-8") if input_path else PAGE17_DEFAULT
+    indices, unknown = parse_runes(raw_text)
+    if unknown:
+        raise ValueError("Unknown symbols in input: " + " ".join(sorted(set(unknown))))
+    source_hash = transcription_fingerprint(raw_text)
+    stop_event = threading.Event()
+    events: queue.Queue = queue.Queue()
+    store = ResultStore(folder)
+    started = time.monotonic()
+    deadline = started + hours * 3600.0
+    outcome = {"error": None}
+
+    def worker() -> None:
+        try:
+            cycle = 0
+            while not stop_event.is_set():
+                run_search(raw_text, 1000, max(1, min(1000, int(beam_width))),
+                           max(1, min(MAX_WORKERS, int(workers))), set(COMMON_WORD_SET),
+                           stop_event, events, dictionary_path=dictionary_path,
+                           checkpoint_path=folder / CHECKPOINT_NAME,
+                           resume=(resume if cycle == 0 else False))
+                cycle += 1
+                if time.monotonic() >= deadline:
+                    stop_event.set()
+        except Exception as exc:
+            outcome["error"] = str(exc)
+            stop_event.set()
+
+    thread = threading.Thread(target=worker, name="LP17-long-run", daemon=False)
+    thread.start()
+    last_report = 0.0
+    operation_count = 0
+    timed_out = False
+    try:
+        while thread.is_alive() or not events.empty():
+            if deadline - time.monotonic() <= 0 and thread.is_alive():
+                timed_out = True
+                stop_event.set()
+            try:
+                event = events.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            kind = event[0]
+            if kind == "started":
+                print(f"[START] Рун: {event[1]} | SHA-256 транскрипции: {event[2]}", flush=True)
+                print(f"[START] {event[3]}", flush=True)
+            elif kind == "progress":
+                if len(event) > 1:
+                    operation_count += int(event[1] or 0)
+                if len(event) > 3 and isinstance(event[3], list):
+                    for candidate in event[3]:
+                        store.save_candidate(candidate, source_hash)
+                now = time.monotonic()
+                if now - last_report >= 10.0 or (len(event) > 4 and "F-mask" in str(event[4])):
+                    detail = event[4] if len(event) > 4 else ""
+                    print(f"[PROGRESS] {operation_count:,} операций | {detail}".replace(",", " "), flush=True)
+                    last_report = now
+            elif kind == "finished":
+                detail = event[4] if len(event) > 4 else "Поиск завершён"
+                print(f"[FINISHED] {detail}", flush=True)
+            elif kind == "error":
+                outcome["error"] = event[1]
+                print(f"[ERROR] {event[1]}\n{event[2]}", file=sys.stderr, flush=True)
+                stop_event.set()
+        thread.join()
+        if outcome["error"]:
+            return 2
+        elapsed = time.monotonic() - started
+        total, _ = store.add_operations(operation_count)
+        status = "ОСТАНОВЛЕН ПО ЛИМИТУ ВРЕМЕНИ" if timed_out else "ПОИСК ЗАВЕРШЁН"
+        print(f"[{status}] Время: {elapsed / 3600:.2f} ч | Операций в этом запуске: {operation_count:,}".replace(",", " "), flush=True)
+        print(f"[DATA] {folder} | Исторический счётчик: {total:,}".replace(",", " "), flush=True)
+        return 0
+    finally:
+        if thread.is_alive():
+            stop_event.set()
+            thread.join()
+        store.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=APP_NAME)
     parser.add_argument("--self-test", action="store_true", help="проверить внутренние функции без запуска GUI")
+    parser.add_argument("--long-run-hours", type=float, help="запустить длительный терминальный поиск на указанное число часов")
+    parser.add_argument("--workers", type=int, default=MAX_WORKERS, help="число рабочих процессов (1..5)")
+    parser.add_argument("--beam-width", type=int, default=BEAM_WIDTH, help="ширина beam search")
+    parser.add_argument("--resume", action="store_true", help="продолжить поиск из контрольной точки")
+    parser.add_argument("--input", dest="input_path", help="путь к текстовой транскрипции LP17")
+    parser.add_argument("--dictionary", dest="dictionary_path", help="путь к дополнительному английскому словарю")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
+    if args.long_run_hours is not None:
+        mp.freeze_support()
+        return run_long_search_cli(args.long_run_hours, args.workers, args.beam_width,
+                                   args.resume, args.input_path, args.dictionary_path)
     if tk is None:
         print("Tkinter недоступен. Установите пакет Tk для вашей версии Python (например, python3-tk).", file=sys.stderr)
         return 2
