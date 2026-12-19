@@ -96,5 +96,15 @@ THEQUICKBROWNFOX
         self.assertEqual(ns.empirical_p_value(10.0, [10.0, 20.0, 30.0]), 1.0)
 
 
+    def test_score_component_rebuild_matches_search_scorer(self):
+        import validate_results as vr
+        import start as lp
+
+        text = "THEQUICKBROWNFOXJUMPSOVERTHELAZYDOG"
+        expected, _segmented, _coverage, _words = lp.score_english(text)
+        components = vr.score_components(text)
+        self.assertAlmostEqual(expected, components["final_score_rebuilt"], places=4)
+
+
 if __name__ == "__main__":
     unittest.main()
