@@ -3700,6 +3700,17 @@ def self_test() -> int:
         check("старый файл промежуточного лучшего кандидата удаляется",
               not (Path(tmp) / "results" / "best_candidate.txt").exists())
         restored.close()
+    # Дополнительный экспериментальный слой: ровно 60 гипотез,
+    # каждая обязана сохранять длину и алфавит Z29.
+    experimental = list(experimental_transforms([3, 4, 0, 16, 18, 9, 24, 28, 7, 2, 20, 23]))
+    check("экспериментальный слой содержит ровно 60 гипотез",
+          len(experimental) == 60 and len({name for name, _ in experimental}) == 60)
+    check("все 60 экспериментальных преобразований сохраняют длину и Z29",
+          all(len(out) == 12 and all(0 <= int(x) < 29 for x in out)
+              for _name, out in experimental))
+    experimental_again = list(experimental_transforms([3, 4, 0, 16, 18, 9, 24, 28, 7, 2, 20, 23]))
+    check("экспериментальные преобразования детерминированы",
+          experimental == experimental_again)
     failures = [name for name, ok in checks if not ok]
     print(f"\nПроверки: {len(checks) - len(failures)}/{len(checks)} успешно.")
     return 1 if failures else 0
