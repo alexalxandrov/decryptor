@@ -22,6 +22,8 @@ import concurrent.futures
 import datetime as _dt
 import hashlib
 import decimal
+from decimal import Decimal, localcontext
+from functools import lru_cache
 import itertools
 import json
 import gzip
@@ -46,7 +48,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from lp17_experimental import experimental_transforms
 
 try:
     import tkinter as tk
@@ -1066,6 +1067,439 @@ def _rune_history_transforms(values: Sequence[int]) -> Iterable[Tuple[str, List[
         yield (f"накопленная сумма prime(previous) sign={sign:+d}", cumulative)
 
 
+_exp_MOD = 29
+_exp_RUNNING_KEY = "LIBERPRIMUSCICADAPRIMUS"
+_exp_FOUR_SQUARE_KEY = (2, 7, 11, 19)
+
+
+def _exp_norm(values: Sequence[int]) -> List[int]:
+    return [int(x) % _exp_MOD for x in values]
+
+
+def _exp_prime_stream(n: int) -> List[int]:
+    out, x = [], 2
+    while len(out) < n:
+        if all(x % p for p in range(2, int(x ** .5) + 1)):
+            out.append(x)
+        x += 1
+    return out
+
+
+def _exp_digits_constant(kind: str, n: int) -> List[int]:
+    with localcontext() as ctx:
+        ctx.prec = n + 20
+        one = Decimal(1)
+        if kind == "e":
+            value = one.exp()
+        elif kind == "sqrt2":
+            value = Decimal(2).sqrt()
+        elif kind == "sqrt3":
+            value = Decimal(3).sqrt()
+        elif kind == "phi":
+            value = (one + Decimal(5).sqrt()) / 2
+        else:
+            value = Decimal(0)
+        digits = str(value).replace(".", "")[1:n + 1]
+    return [int(ch) % _exp_MOD for ch in digits.ljust(n, "0")[:n]]
+
+
+@lru_cache(maxsize=8)
+def _exp_numeric_streams(n: int) -> List[Tuple[str, List[int]]]:
+    primes = _exp_prime_stream(n + 1)
+    pell, jacob, mersenne = [0, 1], [0, 1], []
+    for i in range(n + 2):
+        pell.append((2 * pell[-1] + pell[-2]) % _exp_MOD)
+        jacob.append((jacob[-1] + 2 * jacob[-2]) % _exp_MOD)
+    m = 1
+    for i in range(n):
+        m = (2 * m + 1) % _exp_MOD
+        mersenne.append(m)
+    bell_rows = [[1]]
+    bell = [1]
+    for row in range(1, n + 1):
+        # Bell triangle: first element is previous row's last element.
+        prev_row = bell_rows[-1]
+        new = [prev_row[-1]]
+        for j in range(1, row + 1):
+            new.append((new[-1] + prev_row[j - 1]) % _exp_MOD)
+        bell_rows.append(new)
+        bell.append(new[0])
+    stirling = []
+    prev = [1]  # S(0,k)
+    for row in range(n):
+        stirling.append(prev[3] if len(prev) > 3 else 0)
+        cur = [0] * (len(prev) + 1)
+        for k in range(1, len(cur)):
+            left = prev[k - 1] if k - 1 < len(prev) else 0
+            same = prev[k] if k < len(prev) else 0
+            cur[k] = (left + k * same) % _exp_MOD
+        prev = cur
+    return [
+        ("e digits", _exp_digits_constant("e", n)),
+        ("sqrt2 digits", _exp_digits_constant("sqrt2", n)),
+        ("sqrt3 digits", _exp_digits_constant("sqrt3", n)),
+        ("golden-ratio digits", _exp_digits_constant("phi", n)),
+        ("Pell sequence", [pell[i + 1] for i in range(n)]),
+        ("Bell sequence", bell[:n]),
+        ("Stirling numbers S(n,3)", stirling[:n]),
+        ("Jacobsthal sequence", [jacob[i + 1] for i in range(n)]),
+        ("Mersenne sequence", mersenne[:n]),
+        ("periodic prime residues", [primes[i] % _exp_MOD for i in range(n)]),
+    ]
+
+
+def _exp_columnar(values: Sequence[int], width: int, reverse: bool = False) -> List[int]:
+    n = len(values)
+    if width < 2 or width >= n:
+        return list(values)
+    q, rem = divmod(n, width)
+    order = list(range(width))
+    if reverse:
+        order.reverse()
+    cols = {}
+    pos = 0
+    for c in order:
+        size = q + (1 if c < rem else 0)
+        cols[c] = list(values[pos:pos + size])
+        pos += size
+    return [cols[c][r] for r in range(q + (1 if rem else 0))
+            for c in range(width) if r < len(cols[c])]
+
+
+def _exp_rail_fence(values: Sequence[int], rails: int) -> List[int]:
+    n = len(values)
+    if rails < 2 or rails >= n:
+        return list(values)
+    pattern, row, direction = [], 0, 1
+    for _ in range(n):
+        pattern.append(row)
+        if row == 0:
+            direction = 1
+        elif row == rails - 1:
+            direction = -1
+        row += direction
+    counts = [pattern.count(r) for r in range(rails)]
+    rows, p = [], 0
+    for count in counts:
+        rows.append(list(values[p:p + count]))
+        p += count
+    offsets, out = [0] * rails, []
+    for r in pattern:
+        out.append(rows[r][offsets[r]])
+        offsets[r] += 1
+    return out
+
+
+def _exp_affine(values: Sequence[int], a: int, b: int) -> List[int]:
+    return [(a * int(v) + b) % _exp_MOD for v in values]
+
+
+def _exp_vigenere(values: Sequence[int], key: Sequence[int], mode: str = "vig") -> List[int]:
+    if not key:
+        return list(values)
+    out = []
+    for i, v in enumerate(values):
+        k = int(key[i % len(key)]) % _exp_MOD
+        if mode == "beaufort":
+            out.append((k - int(v)) % _exp_MOD)
+        elif mode == "variant":
+            out.append((int(v) + k) % _exp_MOD)
+        else:
+            out.append((int(v) - k) % _exp_MOD)
+    return out
+
+
+def _exp_bifid(values: Sequence[int]) -> List[int]:
+    """Bifid-style fractionation over a 5x6 square, using one whole-text period."""
+    coords = [(int(v) // 6, int(v) % 6) for v in values]
+    flat = [r for r, _c in coords] + [c for _r, c in coords]
+    return [(flat[i] * 6 + flat[i + 1]) % 29 for i in range(0, len(flat), 2)]
+
+
+def _exp_trifid(values: Sequence[int]) -> List[int]:
+    """Trifid-style fractionation over a 3x3x4 cube, using one whole-text period."""
+    coords = [(int(v) // 12, (int(v) // 4) % 3, int(v) % 4) for v in values]
+    flat = ([r for r, _c, _z in coords] +
+            [c for _r, c, _z in coords] +
+            [z for _r, _c, z in coords])
+    return [(flat[i] * 12 + flat[i + 1] * 4 + flat[i + 2]) % 29
+            for i in range(0, len(flat), 3)]
+
+
+def _exp_four_square(values: Sequence[int]) -> List[int]:
+    # A pairwise affine bijection over Z29; an experimental four-square analogue.
+    out = []
+    a, b, c, d = _exp_FOUR_SQUARE_KEY
+    for i in range(0, len(values), 2):
+        x = int(values[i]) % _exp_MOD
+        y = int(values[i + 1]) % _exp_MOD if i + 1 < len(values) else 0
+        u = (a * x + b * y) % _exp_MOD
+        v = (c * x + d * y) % _exp_MOD
+        out.append(u)
+        if i + 1 < len(values):
+            out.append(v)
+    return out
+
+
+def _exp_playfair_like(values: Sequence[int]) -> List[int]:
+    out = []
+    for i in range(0, len(values), 2):
+        x = int(values[i]) % _exp_MOD
+        y = int(values[i + 1]) % _exp_MOD if i + 1 < len(values) else 0
+        out.append((y + 1) % _exp_MOD)
+        if i + 1 < len(values):
+            out.append((x - 1) % _exp_MOD)
+    return out
+
+
+def experimental_transforms(values: Sequence[int]) -> Iterable[Tuple[str, List[int]]]:
+    """Yield 60 additional experimental hypotheses over Z29."""
+    v = _exp_norm(values)
+    n = len(v)
+    if n < 3:
+        return
+
+    # A. GP arithmetic (10)
+    yield "EXP01 inverse elements Z29", [0 if x == 0 else pow(x, -1, _exp_MOD) for x in v]
+    yield "EXP02 square map Z29", [pow(x, 2, _exp_MOD) for x in v]
+    yield "EXP03 cumulative inverse product Z29", _exp_cum_inverse_product(v)
+    yield "EXP04 quadratic-residue indicator", [1 if x == 0 or pow(x, 14, _exp_MOD) == 1 else 0 for x in v]
+    yield "EXP05 Legendre-symbol map", [0 if x == 0 else (1 if pow(x, 14, _exp_MOD) == 1 else 28) for x in v]
+    logs = {pow(2, k, _exp_MOD): k for k in range(28)}
+    yield "EXP06 discrete logarithm base 2", [logs.get(x, 0) for x in v]
+    yield "EXP07 quadratic map x2+x+1", [(x*x + x + 1) % _exp_MOD for x in v]
+    yield "EXP08 piecewise affine Z29", [((3*x+1) if x < 14 else (5*x+7)) % _exp_MOD for x in v]
+    yield "EXP09 reversed GP ordering", [28 - x for x in v]
+    yield "EXP10 Z29 to Z28 step map", [((x - 1) % 28) for x in v]
+
+    # B. Mathematical streams (10)
+    for name, stream in _exp_numeric_streams(n):
+        yield "EXP-SEQ " + name, [(x - stream[i]) % _exp_MOD for i, x in enumerate(v)]
+
+    # C. Position and history (8)
+    yield "EXP21 xor-like Z29 bit map", [((x ^ (i % 29)) % _exp_MOD) for i, x in enumerate(v)]
+    yield "EXP22 dependency on two previous runes", _exp_history(v, 2)
+    yield "EXP23 dependency on three previous runes", _exp_history(v, 3)
+    acc = 0
+    ssum = []
+    for x in v:
+        ssum.append((x - acc) % _exp_MOD)
+        acc = (acc + x) % _exp_MOD
+    yield "EXP24 cumulative-sum feedback", ssum
+    acc = 1
+    prod = []
+    for x in v:
+        prod.append((x * pow(acc, -1, _exp_MOD)) % _exp_MOD if acc else x)
+        acc = (acc * (x or 1)) % _exp_MOD
+    yield "EXP25 cumulative-product feedback", prod
+    yield "EXP26 two-seed recurrence", _exp_seed_recurrence(v, (0, 1))
+    yield "EXP27 three-seed recurrence", _exp_seed_recurrence(v, (0, 1, 1))
+    yield "EXP28 position plus previous rune", [((x - i - (v[i-1] if i else 0)) % _exp_MOD) for i, x in enumerate(v)]
+
+    # D. Permutations (8)
+    primes = _exp_prime_stream(n)
+    order = sorted(range(n), key=lambda i: (primes[i] % n, i))
+    yield "EXP29 prime-index permutation", [v[i] for i in order]
+    yield "EXP30 reverse prime-index permutation", [v[i] for i in reversed(order)]
+    yield "EXP31 bit-reversal permutation", _exp_bit_reverse(v)
+    yield "EXP32 cyclic-group rotation", v[(n // 3):] + v[:(n // 3)]
+    yield "EXP33 even-odd split permutation", v[::2] + v[1::2]
+    yield "EXP34 fixed-block interleave", _exp_block_interleave(v, 7)
+    yield "EXP35 spiral matrix read", _exp_spiral(v)
+    yield "EXP36 sort by GP prime-value key", [x for _, x in sorted(enumerate(v), key=lambda p: (_exp_PRIMES[p[1]], p[0]))]
+
+    # E. Classical cipher analogues (8)
+    yield "EXP37 Porta-like keyed transform", _exp_vigenere(v, _exp_key("PORTA"), "variant")
+    yield "EXP38 Gronsfeld numeric key", _exp_vigenere(v, [p % 10 for p in _exp_prime_stream(11)], "vig")
+    yield "EXP39 running-key transform", _exp_vigenere(v, _exp_key(_exp_RUNNING_KEY), "vig")
+    yield "EXP40 feedback autokey", _exp_feedback_autokey(v)
+    yield "EXP41 Bifid coordinate fractionation", _exp_bifid(v)
+    yield "EXP42 Trifid coordinate fractionation", _exp_trifid(v)
+    yield "EXP43 four-square pair transform", _exp_four_square(v)
+    yield "EXP44 Playfair-like digraph transform", _exp_playfair_like(v)
+
+    # F. Combined pipelines (8)
+    col = _exp_columnar(v, 7)
+    yield "EXP45 transposition then affine", _exp_affine(col, 5, 8)
+    yield "EXP46 affine then transposition", _exp_columnar(_exp_affine(v, 5, 8), 7)
+    chain = _exp_history(v, 1)
+    yield "EXP47 chain then Vigenere", _exp_vigenere(chain, _exp_key("CICADA"), "vig")
+    vig = _exp_vigenere(v, _exp_key("PRIMUS"), "vig")
+    yield "EXP48 Vigenere then chain", _exp_history(vig, 1)
+    yield "EXP49 double Vigenere", _exp_vigenere(_exp_vigenere(v, _exp_key("LIBER")), _exp_key("PRIMUS"))
+    yield "EXP50 alternating two modes", [((x - _exp_key("LIBER")[i % 5]) if i % 2 == 0 else (x + _exp_key("PRIMUS")[i % 6])) % _exp_MOD for i, x in enumerate(v)]
+    even_key, odd_key = _exp_key("NORTH"), _exp_key("SOUTH")
+    yield "EXP51 separate even-odd keys", [((x - (even_key[(i//2) % len(even_key)] if i % 2 == 0 else odd_key[(i//2) % len(odd_key)])) % _exp_MOD) for i, x in enumerate(v)]
+    yield "EXP52 block-specific keys", _exp_block_keys(v)
+
+    # G. Structural models (8)
+    yield "EXP53 split streams independent shifts", _exp_split_streams(v)
+    yield "EXP54 split and merge three streams", _exp_three_stream_merge(v, (1, 2, 3))
+    yield "EXP55 zero-rune control skip", _exp_zero_control(v)
+    yield "EXP56 frequency-rank-derived key", _exp_frequency_key(v)
+    yield "EXP57 digraph encoding analogue", _exp_digraph_mix(v)
+    yield "EXP58 variable-length position encoding analogue", [((x - (i % (x + 1))) % _exp_MOD) for i, x in enumerate(v)]
+    yield "EXP59 marker removal and zero padding", [x for x in v if x != 0][:n] + [0] * max(0, n - sum(x != 0 for x in v))
+    yield "EXP60 multiple independent messages", _exp_three_stream_merge(v, (4, 7, 11))
+
+
+_exp_PRIMES = _exp_prime_stream(29)
+
+
+def _exp_cum_inverse_product(v: Sequence[int]) -> List[int]:
+    out, acc = [], 1
+    for x in v:
+        inv = 0 if x == 0 else pow(x, -1, _exp_MOD)
+        out.append((inv * acc) % _exp_MOD)
+        acc = (acc * (x or 1)) % _exp_MOD
+    return out
+
+
+def _exp_history(v: Sequence[int], lag: int) -> List[int]:
+    out = []
+    for i, x in enumerate(v):
+        prev = sum(v[max(0, i-lag):i]) % _exp_MOD
+        out.append((x - prev) % _exp_MOD)
+    return out
+
+
+def _exp_seed_recurrence(v: Sequence[int], seed: Sequence[int]) -> List[int]:
+    state = list(seed)
+    out = []
+    for x in v:
+        k = sum(state[-2:]) % _exp_MOD
+        out.append((x - k) % _exp_MOD)
+        state.append(x)
+    return out
+
+
+def _exp_key(text: str) -> List[int]:
+    return [ord(c) - 65 for c in text if "A" <= c <= "Z"]
+
+
+def _exp_feedback_autokey(v: Sequence[int]) -> List[int]:
+    out, prev = [], 0
+    for x in v:
+        p = (x - prev) % _exp_MOD
+        out.append(p)
+        prev = p
+    return out
+
+
+def _exp_bit_reverse(v: Sequence[int]) -> List[int]:
+    n = len(v)
+    bits = max(1, (n - 1).bit_length())
+    order = []
+    for i in range(1 << bits):
+        rev = int(format(i, f"0{bits}b")[::-1], 2)
+        if rev < n:
+            order.append(rev)
+    return [v[i] for i in order[:n]]
+
+
+def _exp_block_interleave(v: Sequence[int], block: int) -> List[int]:
+    chunks = [list(v[i:i+block]) for i in range(0, len(v), block)]
+    out = []
+    for col in range(block):
+        for chunk in chunks:
+            if col < len(chunk):
+                out.append(chunk[col])
+    return out
+
+
+def _exp_spiral(v: Sequence[int]) -> List[int]:
+    """Read a padded rectangle clockwise; each input index appears exactly once."""
+    n = len(v)
+    width = max(2, int(math.ceil(math.sqrt(n))))
+    height = int(math.ceil(n / width))
+    out = []
+    top, bottom, left, right = 0, height - 1, 0, width - 1
+    while top <= bottom and left <= right:
+        for c in range(left, right + 1):
+            idx = top * width + c
+            if idx < n:
+                out.append(v[idx])
+        top += 1
+        for r in range(top, bottom + 1):
+            idx = r * width + right
+            if idx < n:
+                out.append(v[idx])
+        right -= 1
+        if top <= bottom:
+            for c in range(right, left - 1, -1):
+                idx = bottom * width + c
+                if idx < n:
+                    out.append(v[idx])
+            bottom -= 1
+        if left <= right:
+            for r in range(bottom, top - 1, -1):
+                idx = r * width + left
+                if idx < n:
+                    out.append(v[idx])
+            left += 1
+    return out
+
+
+def _exp_block_keys(v: Sequence[int]) -> List[int]:
+    keys = [_exp_key("LIBER"), _exp_key("PRIMUS"), _exp_key("CICADA"), _exp_key("GEMATRIA")]
+    out = []
+    for i, x in enumerate(v):
+        block = (i // 16) % len(keys)
+        key = keys[block]
+        out.append((x - key[i % len(key)]) % _exp_MOD)
+    return out
+
+
+def _exp_split_streams(v: Sequence[int]) -> List[int]:
+    even, odd = v[::2], v[1::2]
+    even = [(x - 3) % _exp_MOD for x in even]
+    odd = [(x + 5) % _exp_MOD for x in odd]
+    out = []
+    for i in range(max(len(even), len(odd))):
+        if i < len(even): out.append(even[i])
+        if i < len(odd): out.append(odd[i])
+    return out
+
+
+def _exp_three_stream_merge(v: Sequence[int], shifts: Sequence[int] = (1, 2, 3)) -> List[int]:
+    streams = [v[i::3] for i in range(3)]
+    streams = [[(x - (j + shifts[k])) % _exp_MOD for j, x in enumerate(s)] for k, s in enumerate(streams)]
+    out = []
+    for i in range(max(map(len, streams))):
+        for s in streams:
+            if i < len(s): out.append(s[i])
+    return out
+
+
+def _exp_zero_control(v: Sequence[int]) -> List[int]:
+    out, key_index = [], 0
+    key = _exp_key("CICADA")
+    for x in v:
+        if x == 0:
+            out.append(0)
+            continue
+        out.append((x - key[key_index % len(key)]) % _exp_MOD)
+        key_index += 1
+    return out
+
+
+def _exp_frequency_key(v: Sequence[int]) -> List[int]:
+    counts = {x: v.count(x) for x in set(v)}
+    rank = {x: i for i, x in enumerate(sorted(counts, key=lambda z: (-counts[z], z)))}
+    return [(x - rank.get(x, 0)) % _exp_MOD for x in v]
+
+
+def _exp_digraph_mix(v: Sequence[int]) -> List[int]:
+    out = []
+    for i in range(0, len(v), 2):
+        a = v[i]
+        b = v[i+1] if i+1 < len(v) else 0
+        out.append((a + 5*b) % _exp_MOD)
+        if i+1 < len(v):
+            out.append((b + 7*a) % _exp_MOD)
+    return out
+
+
 def _generic_rune_transforms(values: Sequence[int], extra_keys: Sequence[str] = ()) -> Iterable[Tuple[str, List[int]]]:
     """Криптооперации, сохраняющие токены GP и не сплющивающие TH/NG/EA."""
     n = len(values)
@@ -1123,8 +1557,7 @@ def _generic_rune_transforms(values: Sequence[int], extra_keys: Sequence[str] = 
             transformed = _columnar_decrypt([str(int(x)) for x in values], width, rev)
             yield f"GP columnar width={width} reverse={int(rev)}", [int(x) for x in transformed]
 
-    # 60 additional experimental hypotheses live in a separate module so that
-    # each can be audited, enabled, benchmarked, and disabled independently.
+    # 60 experimental hypotheses are kept in this same source file.
     yield from experimental_transforms(values)
 
 
@@ -3702,15 +4135,41 @@ def self_test() -> int:
         restored.close()
     # Дополнительный экспериментальный слой: ровно 60 гипотез,
     # каждая обязана сохранять длину и алфавит Z29.
-    experimental = list(experimental_transforms([3, 4, 0, 16, 18, 9, 24, 28, 7, 2, 20, 23]))
+    sample_lp17 = [i % 29 for i in range(262)]
+    experimental = list(experimental_transforms(sample_lp17))
     check("экспериментальный слой содержит ровно 60 гипотез",
           len(experimental) == 60 and len({name for name, _ in experimental}) == 60)
-    check("все 60 экспериментальных преобразований сохраняют длину и Z29",
-          all(len(out) == 12 and all(0 <= int(x) < 29 for x in out)
+    check("все 60 гипотез сохраняют 262 руны и алфавит Z29",
+          all(len(out) == 262 and all(0 <= int(x) < 29 for x in out)
               for _name, out in experimental))
-    experimental_again = list(experimental_transforms([3, 4, 0, 16, 18, 9, 24, 28, 7, 2, 20, 23]))
+    experimental_again = list(experimental_transforms(sample_lp17))
     check("экспериментальные преобразования детерминированы",
           experimental == experimental_again)
+    by_name = dict(experimental)
+    check("Bifid и Trifid выполняют нетривиальную fractionation",
+          by_name["EXP41 Bifid coordinate fractionation"] != sample_lp17
+          and by_name["EXP42 Trifid coordinate fractionation"] != sample_lp17)
+    permutation_names = (
+        "EXP29 prime-index permutation", "EXP30 reverse prime-index permutation",
+        "EXP31 bit-reversal permutation", "EXP32 cyclic-group rotation",
+        "EXP33 even-odd split permutation", "EXP34 fixed-block interleave",
+        "EXP35 spiral matrix read",
+    )
+    check("семь перестановок сохраняют мультимножество рун",
+          all(sorted(by_name[name]) == sorted(sample_lp17) for name in permutation_names))
+    four = by_name["EXP43 four-square pair transform"]
+    four_back = []
+    for i in range(0, len(four), 2):
+        u, v = four[i], four[i + 1]
+        four_back.extend(((u + 21 * v) % 29, (4 * u + 23 * v) % 29))
+    check("парное преобразование EXP43 имеет точную обратную матрицу",
+          four_back == sample_lp17)
+    play = by_name["EXP44 Playfair-like digraph transform"]
+    play_back = []
+    for i in range(0, len(play), 2):
+        play_back.extend(((play[i + 1] + 1) % 29, (play[i] - 1) % 29))
+    check("EXP44 имеет точное обратное преобразование",
+          play_back == sample_lp17)
     failures = [name for name, ok in checks if not ok]
     print(f"\nПроверки: {len(checks) - len(failures)}/{len(checks)} успешно.")
     return 1 if failures else 0
