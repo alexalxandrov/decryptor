@@ -2934,6 +2934,7 @@ def _auto_key_search(values: Sequence[int], source_hash: str, checkpoint_path: P
         for ci in range(candidate_index, len(mask_candidates)):
             mode, key_values, collision = mask_candidates[ci]
             first_mask = mask_index if ci == candidate_index else 0
+            last_reported_mask = first_mask
             for mask in range(first_mask, mask_count):
                 if stop_event.is_set():
                     state.update({"stage": "keysearch", "status": "paused",
@@ -2958,14 +2959,16 @@ def _auto_key_search(values: Sequence[int], source_hash: str, checkpoint_path: P
                                        "mask": mask})
                     best_masks = sorted(best_masks, key=lambda x: float(x["quick_score"]), reverse=True)[:32]
                 if (mask + 1) % 256 == 0 or mask + 1 == mask_count:
+                    batch_delta = mask + 1 - last_reported_mask
                     state.update({"stage": "keysearch", "status": "running",
                                   "key_phase": "fmask", "fmask_candidate_index": ci,
                                   "fmask_index": mask + 1, "fmask_best": best_masks,
-                                  "key_operations_total": int(state.get("key_operations_total", 0)) + 256,
+                                  "key_operations_total": int(state.get("key_operations_total", 0)) + batch_delta,
                                   "key_candidates_file": ledger_path.name})
                     _save_checkpoint(checkpoint_path, state)
-                    out_queue.put(("progress", 256, [], [],
+                    out_queue.put(("progress", batch_delta, [], [],
                                    f"F-mask {ci + 1}/{len(mask_candidates)}: {mask + 1:,}/{mask_count:,}".replace(",", " ")))
+                    last_reported_mask = mask + 1
             mask_index = 0
             state.update({"fmask_candidate_index": ci + 1, "fmask_index": 0,
                           "fmask_best": best_masks})
