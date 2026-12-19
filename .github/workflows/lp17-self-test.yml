@@ -3,7 +3,8 @@ name: LP17 self-test
 on:
   push:
     branches:
-      - feature/lp17-84-hypotheses
+      - lp17-2.8
+      - main
   pull_request:
     branches:
       - main
