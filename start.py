@@ -453,7 +453,7 @@ def parse_runes(text: str) -> Tuple[List[int], List[str]]:
 
 def normalize_transcription(text: str) -> str:
     """Canonicalizes Unicode and line endings without discarding page layout."""
-    return unicodedata.normalize("NFC", text.replace("\\r\\n", "\\n").replace("\\r", "\\n"))
+    return unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
 def transcription_fingerprint(text: str) -> str:
@@ -468,7 +468,7 @@ def transcription_group_lengths(text: str) -> Tuple[int, ...]:
     for ch in text:
         if ch in RUNE_TO_INDEX:
             current += 1
-        elif ch in "-./ \\t\\r\\n|:;,_()[]{}":
+        elif ch in "-./ \t\r\n|:;,_()[]{}":
             if current:
                 lengths.append(current)
                 current = 0
@@ -2798,7 +2798,7 @@ def _auto_key_search(values: Sequence[int], source_hash: str, checkpoint_path: P
             reported_total = 0
             last_progress_at = time.monotonic()
             for restart in range(restarts):
-                seed = 33010000 + mi * 100000 + period * 100 + restart
+                seed = 33010000 + mi * 100000 + period * 100 + restart + int(state.get("seed_salt", 0))
                 reported_restart = 0
                 live_resume = (state.get("key_live_period") == period and
                                state.get("key_live_mode") == mi and
@@ -3035,6 +3035,7 @@ def run_search(raw_text: str, depth: int, beam_width: int, workers: int,
         if not saved or saved.get("source_hash") != source_hash or saved.get("status") == "done":
             saved = {"source_hash": source_hash, "stage": "root", "depth": depth,
                      "beam_width": beam_width, "group_lengths": list(group_lengths),
+                     "seed_salt": time.time_ns() % 1_000_000_000,
                      "status": "running", "total_operations": 0,
                      "key_mode_index": 0, "key_period": 1, "key_mode_best": {}}
         if int(saved.get("depth", depth)) != depth:
@@ -4034,7 +4035,7 @@ def self_test() -> int:
     check("структурный SHA-256 различает расстановку разделителей",
           transcription_fingerprint("ᚠ-ᚢ") != transcription_fingerprint("ᚠᚢ"))
     check("нормализация транскрипции сохраняет переносы строк",
-          transcription_fingerprint("ᚠ\\nᚢ") != transcription_fingerprint("ᚠᚢ"))
+          transcription_fingerprint("ᚠ\nᚢ") != transcription_fingerprint("ᚠᚢ"))
     check("построение текста по группам сохраняет исходные границы",
           grouped_rune_text([3, 4, 5], [1, 2]) == "O RC")
     check("каталог данных расположен рядом со скриптом",
@@ -4375,12 +4376,19 @@ def run_long_search_cli(hours: float, workers: int = MAX_WORKERS,
 
     def worker() -> None:
         try:
-            run_search(raw_text, 1000, max(1, min(1000, int(beam_width))),
-                       max(1, min(MAX_WORKERS, int(workers))), set(COMMON_WORD_SET),
-                       stop_event, events, dictionary_path=dictionary_path,
-                       checkpoint_path=folder / CHECKPOINT_NAME, resume=resume)
+            cycle = 0
+            while not stop_event.is_set():
+                run_search(raw_text, 1000, max(1, min(1000, int(beam_width))),
+                           max(1, min(MAX_WORKERS, int(workers))), set(COMMON_WORD_SET),
+                           stop_event, events, dictionary_path=dictionary_path,
+                           checkpoint_path=folder / CHECKPOINT_NAME,
+                           resume=(resume if cycle == 0 else False))
+                cycle += 1
+                if time.monotonic() >= deadline:
+                    stop_event.set()
         except Exception as exc:
             outcome["error"] = str(exc)
+            stop_event.set()
 
     thread = threading.Thread(target=worker, name="LP17-long-run", daemon=False)
     thread.start()
@@ -4416,7 +4424,8 @@ def run_long_search_cli(hours: float, workers: int = MAX_WORKERS,
                 print(f"[FINISHED] {detail}", flush=True)
             elif kind == "error":
                 outcome["error"] = event[1]
-                print(f"[ERROR] {event[1]}\\n{event[2]}", file=sys.stderr, flush=True)
+                print(f"[ERROR] {event[1]}\n{event[2]}", file=sys.stderr, flush=True)
+                stop_event.set()
         thread.join()
         if outcome["error"]:
             return 2
