@@ -1309,7 +1309,7 @@ def experimental_transforms(values: Sequence[int]) -> Iterable[Tuple[str, List[i
     yield "EXP36 sort by GP prime-value key", [x for _, x in sorted(enumerate(v), key=lambda p: (_exp_PRIMES[p[1]], p[0]))]
 
     # E. Classical cipher analogues (8)
-    yield "EXP37 reciprocal keyed map (Porta-inspired Z29 analogue)", _exp_vigenere(v, _exp_key("PORTA"), "variant")
+    yield "EXP37 reciprocal keyed substitution (Porta-inspired Z29 analogue)", _exp_vigenere(v, _exp_key("PORTA"), "beaufort")
     yield "EXP38 Gronsfeld numeric key", _exp_vigenere(v, [p % 10 for p in _exp_prime_stream(11)], "vig")
     yield "EXP39 periodic phrase-key transform", _exp_vigenere(v, _exp_key(_exp_RUNNING_KEY), "vig")
     yield "EXP40 feedback autokey", _exp_feedback_autokey(v)
