@@ -3599,8 +3599,8 @@ def self_test() -> int:
           len(resumed_plain) == len(gp_plain))
     check("короткая метка метода не превышает 10 символов",
           len(short_operation_code("BEAUFORT period=1000 F-INTERRUPT")) <= 10)
-    check("лимит поиска действительно задаётся десятью слоями",
-          SEARCH_DEPTH == 10)
+    check("глубина поиска по умолчанию ограничена тремя слоями",
+          SEARCH_DEPTH == 3 and BEAM_WIDTH == 40 and MAX_WORKERS == 5)
     check("счётчик ключевых материалов не допускает длину выше 1000",
           MAX_KEY_LENGTH == 1000)
 
