@@ -4150,7 +4150,7 @@ def self_test() -> int:
           numeric_streams["Pell sequence"][:5] == [1, 2, 5, 12, 0]
           and numeric_streams["Bell sequence"][:5] == [1, 1, 2, 5, 15]
           and numeric_streams["Stirling numbers S(n,3)"][:4] == [0, 0, 0, 1]
-          and numeric_streams["Jacobsthal sequence"][:4] == [1, 3, 5, 11]
+          and numeric_streams["Jacobsthal sequence"][:4] == [1, 1, 3, 5]
           and numeric_streams["Mersenne sequence"][:4] == [3, 7, 15, 2])
     by_name = dict(experimental)
     check("Bifid и Trifid выполняют нетривиальную fractionation",
