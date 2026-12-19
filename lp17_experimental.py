@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 from decimal import Decimal, localcontext
+from functools import lru_cache
 from typing import Iterable, List, Sequence, Tuple
 
 MOD = 29
@@ -48,6 +49,7 @@ def _digits_constant(kind: str, n: int) -> List[int]:
     return [int(ch) % MOD for ch in digits.ljust(n, "0")[:n]]
 
 
+@lru_cache(maxsize=8)
 def _numeric_streams(n: int) -> List[Tuple[str, List[int]]]:
     primes = _prime_stream(n + 1)
     pell, jacob, mersenne = [0, 1], [0, 1], []
@@ -58,14 +60,15 @@ def _numeric_streams(n: int) -> List[Tuple[str, List[int]]]:
     for i in range(n):
         m = (2 * m + 1) % MOD
         mersenne.append(m)
+    bell_rows = [[1]]
     bell = [1]
     for row in range(1, n + 1):
         # Bell triangle: first element is previous row's last element.
-        new = [bell[-1]]
+        prev_row = bell_rows[-1]
+        new = [prev_row[-1]]
         for j in range(1, row + 1):
-            prev_row = _bell_rows[-1]
             new.append((new[-1] + prev_row[j - 1]) % MOD)
-        _bell_rows.append(new)
+        bell_rows.append(new)
         bell.append(new[0])
     stirling = []
     prev = [1]
@@ -89,9 +92,6 @@ def _numeric_streams(n: int) -> List[Tuple[str, List[int]]]:
         ("Mersenne sequence", mersenne[:n]),
         ("periodic prime residues", [primes[i] % MOD for i in range(n)]),
     ]
-
-
-_bell_rows = [[1]]
 
 
 def _columnar(values: Sequence[int], width: int, reverse: bool = False) -> List[int]:
@@ -159,8 +159,7 @@ def _bifid(values: Sequence[int]) -> List[int]:
     # Bifid-like coordinate fractionation on a 5x6 square (cell 29 is unused).
     coords = [(int(v) // 6, int(v) % 6) for v in values]
     flat = [x for pair in coords for x in pair]
-    return [((flat[i] * 6 + flat[i + 1]) % 29) for i in range(0, len(flat) - 1, 2)] + (
-        [int(values[-1]) % 29] if len(values) % 2 else [])
+    return [((flat[i] * 6 + flat[i + 1]) % 29) for i in range(0, len(flat), 2)]
 
 
 def _trifid(values: Sequence[int]) -> List[int]:
@@ -285,13 +284,13 @@ def experimental_transforms(values: Sequence[int]) -> Iterable[Tuple[str, List[i
 
     # G. Structural models (8)
     yield "EXP53 split streams independent shifts", _split_streams(v)
-    yield "EXP54 split and merge three streams", _three_stream_merge(v)
+    yield "EXP54 split and merge three streams", _three_stream_merge(v, (1, 2, 3))
     yield "EXP55 zero-rune control skip", _zero_control(v)
     yield "EXP56 frequency-rank-derived key", _frequency_key(v)
     yield "EXP57 digraph encoding analogue", _digraph_mix(v)
     yield "EXP58 variable-length position encoding analogue", [((x - (i % (x + 1))) % MOD) for i, x in enumerate(v)]
     yield "EXP59 marker removal and zero padding", [x for x in v if x != 0][:n] + [0] * max(0, n - sum(x != 0 for x in v))
-    yield "EXP60 multiple independent messages", _three_stream_merge(v)
+    yield "EXP60 multiple independent messages", _three_stream_merge(v, (4, 7, 11))
 
 
 PRIMES = _prime_stream(29)
@@ -408,9 +407,9 @@ def _split_streams(v: Sequence[int]) -> List[int]:
     return out
 
 
-def _three_stream_merge(v: Sequence[int]) -> List[int]:
+def _three_stream_merge(v: Sequence[int], shifts: Sequence[int] = (1, 2, 3)) -> List[int]:
     streams = [v[i::3] for i in range(3)]
-    streams = [[(x - (j + k + 1)) % MOD for j, x in enumerate(s)] for k, s in enumerate(streams)]
+    streams = [[(x - (j + shifts[k])) % MOD for j, x in enumerate(s)] for k, s in enumerate(streams)]
     out = []
     for i in range(max(map(len, streams))):
         for s in streams:
