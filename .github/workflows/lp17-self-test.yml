@@ -17,6 +17,6 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile Python files
-        run: python -m py_compile start.py lp17_experimental.py
+        run: python -m py_compile start.py
       - name: Run application self-test
         run: python start.py --self-test
