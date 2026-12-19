@@ -73,6 +73,47 @@ def common_ngram_score(text: str) -> float:
     return 100.0 * min(1.0, 0.45 * bg + 1.8 * tg)
 
 
+
+def score_components(text: str) -> dict:
+    """Expose the exact built-in score components for auditability."""
+    clean = lp.letters_only(text)
+    if not clean:
+        return {
+            "bigram_rate": 0.0, "trigram_rate": 0.0, "ngram_component": 0.0,
+            "frequency_component": 0.0, "dictionary_coverage": 0.0,
+            "base_score": 0.0, "model_score": None, "final_score_rebuilt": 0.0,
+        }
+    _segmented, coverage, _word_count = lp._word_segmentation(
+        clean, lp._WORKER_WORDS, lp._WORKER_RANKS
+    )
+    bg = (sum(clean[i:i + 2] in lp.COMMON_BIGRAMS for i in range(len(clean) - 1))
+          / max(1, len(clean) - 1))
+    tg = (sum(clean[i:i + 3] in lp.COMMON_TRIGRAMS for i in range(len(clean) - 2))
+          / max(1, len(clean) - 2))
+    ngram = min(1.0, 0.45 * bg + 1.8 * tg)
+    counts = [clean.count(ch) for ch in lp.LATIN]
+    n = len(clean)
+    chi = sum(
+        (counts[i] - lp.LETTER_FREQ[ch] * n) ** 2
+        / max(lp.LETTER_FREQ[ch] * n, 0.01)
+        for i, ch in enumerate(lp.LATIN)
+    )
+    frequency = max(0.0, 1.0 - min(1.0, chi / max(55.0, n * 0.65)))
+    base = 68.0 * ngram + 20.0 * coverage + 12.0 * frequency
+    model = lp._ngram_score(clean)
+    final = 0.35 * base + 0.65 * model if model is not None else base
+    return {
+        "bigram_rate": round(bg, 6),
+        "trigram_rate": round(tg, 6),
+        "ngram_component": round(ngram * 100.0, 4),
+        "frequency_component": round(frequency * 100.0, 4),
+        "dictionary_coverage": round(coverage * 100.0, 4),
+        "base_score": round(base, 4),
+        "model_score": None if model is None else round(float(model), 4),
+        "final_score_rebuilt": round(final, 4),
+    }
+
+
 def model_score(text: str) -> float | None:
     value = lp._ngram_score(text)
     return None if value is None else float(value)
@@ -116,6 +157,7 @@ def analyze(paths: Iterable[Path], iterations: int, seed: int) -> dict:
     for item in unique.values():
         text = item["text"]
         score, segmented, coverage, word_count = lp.score_english(text)
+        components = score_components(text)
         perm = permutation_test(text, iterations, rng)
         period = item["period"]
         rows.append({
@@ -125,6 +167,8 @@ def analyze(paths: Iterable[Path], iterations: int, seed: int) -> dict:
             "recomputed_score": round(score, 4),
             "recomputed_coverage": round(coverage * 100.0, 4),
             "recomputed_words": word_count,
+            **components,
+            "score_recalculation_delta": round(abs(float(score) - components["final_score_rebuilt"]), 6),
             "ngram_model_score": model_score(text),
             "mean_word_length": round(
                 sum(len(token) for token in re.findall(r"\b[A-Z]+\b", segmented))
@@ -176,20 +220,34 @@ def main() -> int:
     args = parser.parse_args()
     if args.permutations < 1 or args.permutations > 100000:
         parser.error("--permutations must be between 1 and 100000")
-    if args.ngram_model:
-        lp._WORKER_NGRAM_MODEL = lp._load_ngram_model(str(args.ngram_model))
+    model_path = args.ngram_model
+    if model_path is None:
+        model_root = Path(lp.__file__).resolve().parent
+        model_path = next(
+            (candidate for candidate in (
+                model_root / lp.NGRAM_MODEL_NAME,
+                model_root / lp.QUADGRAM_MODEL_NAME,
+            ) if candidate.is_file()),
+            None,
+        )
+    if model_path is not None:
+        lp._WORKER_NGRAM_MODEL = lp._load_ngram_model(str(model_path))
         if not lp._WORKER_NGRAM_MODEL:
-            parser.error(f"Could not load n-gram model: {args.ngram_model}")
+            parser.error(f"Could not load n-gram model: {model_path}")
     if not args.candidate_dir.is_dir():
         parser.error(f"Candidate directory does not exist: {args.candidate_dir}")
     paths = sorted(args.candidate_dir.rglob("*.txt"))
     report = analyze(paths, args.permutations, args.seed)
+    report["ngram_model_path"] = str(model_path) if model_path is not None else None
     args.json_out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
                              encoding="utf-8")
     fields = [
         "file", "sha256", "period", "length", "saved_score",
         "recomputed_score", "saved_coverage", "recomputed_coverage",
-        "saved_words", "recomputed_words", "ngram_model_score",
+        "saved_words", "recomputed_words", "bigram_rate", "trigram_rate",
+        "ngram_component", "frequency_component", "dictionary_coverage",
+        "base_score", "model_score", "final_score_rebuilt",
+        "score_recalculation_delta", "ngram_model_score",
         "ngram_order_score", "shuffle_mean", "shuffle_p95",
         "permutation_p", "bonferroni_p", "mean_word_length",
         "short_word_share", "key_reuse_ratio", "long_key_warning",
