@@ -1,0 +1,12 @@
+# Python bytecode and local caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local LP17 runtime state and reports
+lp17_checkpoint.json
+lp17_checkpoint_*.json
+lp17_*_roots.json.gz
+lp17_*_key_candidates.jsonl
+lp17_results.sqlite3*
+journal.log
