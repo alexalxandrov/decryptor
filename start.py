@@ -440,7 +440,7 @@ def format_counter(value: int) -> str:
 def parse_runes(text: str) -> Tuple[List[int], List[str]]:
     indices: List[int] = []
     unknown: List[str] = []
-    allowed_separators = set("-./ \\t\\r\\n|:;,_()[]{}")
+    allowed_separators = set("-./ \t\r\n|:;,_()[]{}")
     for ch in text:
         if ch in RUNE_TO_INDEX:
             indices.append(RUNE_TO_INDEX[ch])
@@ -4044,6 +4044,8 @@ def self_test() -> int:
     check("каталог данных расположен рядом со скриптом",
           data_directory() == Path(__file__).resolve().parent)
     check("в контрольной транскрипции нет неизвестных знаков", not unknown)
+    check("парсер принимает табуляцию и переносы строк как разделители",
+          parse_runes("ᚠ\tᚢ\nᚦ") == ([0, 1, 2], []))
     roots, root_ops = _root_candidates(indices)
     check("стартовый слой сохраняет исходную транслитерацию и считает операции",
           root_ops >= 800 and any(c.path == "Исходная транслитерация GP" for c in roots))
