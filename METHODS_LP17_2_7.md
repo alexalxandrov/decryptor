@@ -1,12 +1,10 @@
-# LP17 2.7 — experimental method layer
+# LP17 2.7 — single-file implementation
 
-The application retains the existing GP/Z29, GPCHAIN, Vigenere/Beaufort,
-Autokey, Hill, substitution, crib-drag, sequence, and transposition methods
-in `start.py`.
+All application code and all 60 additional experimental hypotheses are contained in `start.py`. No auxiliary Python module is required.
 
-The new `lp17_experimental.py` module adds 60 explicitly labelled
-experimental hypotheses. They are invoked from the rune-transform worker and
-are grouped as follows:
+The existing methods remain in the same file: GP/Z29 arithmetic, GPCHAIN, Vigenere/Beaufort, Autokey, Hill, substitution, crib-drag, numerical sequences, Rail Fence, and columnar transposition.
+
+The additional hypotheses are grouped as follows:
 
 - EXP01–EXP10: arithmetic maps over Z29 and Z28.
 - EXP-SEQ: decimal-constant and integer-sequence streams.
@@ -14,23 +12,17 @@ are grouped as follows:
 - EXP29–EXP36: index and block permutations.
 - EXP37–EXP44: classical-cipher analogues over the 29-symbol alphabet.
 - EXP45–EXP52: composed transform pipelines.
-- EXP53–EXP60: stream splitting, control-symbol, frequency, and encoding
-  hypotheses.
+- EXP53–EXP60: stream splitting, control-symbol, frequency, and encoding hypotheses.
 
-These are research hypotheses, not validated descriptions of Liber Primus.
-Some are analogues of classical methods adapted to a 29-symbol alphabet rather
-than textbook implementations (notably the Porta-, Bifid-, Trifid-,
-Four-square-, and Playfair-like transforms). Every emitted candidate preserves
-the rune count and remains in Z29, but that does not establish reversibility or
-a correct plaintext.
+Bifid and Trifid are implemented as coordinate-fractionation analogues over fixed 5x6 and 3x3x4 coordinate spaces. Porta, Four-square, and Playfair are explicitly labelled analogues rather than textbook implementations. The hypotheses are not validated descriptions of Liber Primus.
 
-Search defaults are tuned for a 6-core / 12-thread host: depth 3, beam width
-40, and at most 5 worker processes. The initial beam reserves slots for both
-exact short-key and heuristic AUTO KEY candidates.
+Search defaults: depth 3, beam width 40, at most 5 worker processes. These settings are a starting point for the previously discussed 6-core / 12-thread host, not a claim that five workers are optimal for every system.
 
-Run checks with:
+Run checks:
 
 ```bash
-python -m py_compile start.py lp17_experimental.py
+python -m py_compile start.py
 python start.py --self-test
 ```
+
+The self-test checks the 60 transforms on a 262-rune input, output alphabet and length, deterministic output, permutation preservation, and inverse mappings for the pairwise EXP43 and EXP44 transforms.
