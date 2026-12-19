@@ -1309,9 +1309,9 @@ def experimental_transforms(values: Sequence[int]) -> Iterable[Tuple[str, List[i
     yield "EXP36 sort by GP prime-value key", [x for _, x in sorted(enumerate(v), key=lambda p: (_exp_PRIMES[p[1]], p[0]))]
 
     # E. Classical cipher analogues (8)
-    yield "EXP37 Porta-like keyed transform", _exp_vigenere(v, _exp_key("PORTA"), "variant")
+    yield "EXP37 reciprocal keyed map (Porta-inspired Z29 analogue)", _exp_vigenere(v, _exp_key("PORTA"), "variant")
     yield "EXP38 Gronsfeld numeric key", _exp_vigenere(v, [p % 10 for p in _exp_prime_stream(11)], "vig")
-    yield "EXP39 running-key transform", _exp_vigenere(v, _exp_key(_exp_RUNNING_KEY), "vig")
+    yield "EXP39 periodic phrase-key transform", _exp_vigenere(v, _exp_key(_exp_RUNNING_KEY), "vig")
     yield "EXP40 feedback autokey", _exp_feedback_autokey(v)
     yield "EXP41 Bifid coordinate fractionation", _exp_bifid(v)
     yield "EXP42 Trifid coordinate fractionation", _exp_trifid(v)
@@ -1337,9 +1337,9 @@ def experimental_transforms(values: Sequence[int]) -> Iterable[Tuple[str, List[i
     yield "EXP54 split and merge three streams", _exp_three_stream_merge(v, (1, 2, 3))
     yield "EXP55 zero-rune control skip", _exp_zero_control(v)
     yield "EXP56 frequency-rank-derived key", _exp_frequency_key(v)
-    yield "EXP57 digraph encoding analogue", _exp_digraph_mix(v)
-    yield "EXP58 variable-length position encoding analogue", [((x - (i % (x + 1))) % _exp_MOD) for i, x in enumerate(v)]
-    yield "EXP59 marker removal and zero padding", [x for x in v if x != 0][:n] + [0] * max(0, n - sum(x != 0 for x in v))
+    yield "EXP57 pairwise digraph mixing", _exp_digraph_mix(v)
+    yield "EXP58 position-dependent modulo remapping", [((x - (i % (x + 1))) % _exp_MOD) for i, x in enumerate(v)]
+    yield "EXP59 zero-marker compaction and padding", [x for x in v if x != 0][:n] + [0] * max(0, n - sum(x != 0 for x in v))
     yield "EXP60 multiple independent messages", _exp_three_stream_merge(v, (4, 7, 11))
 
 
@@ -4145,6 +4145,13 @@ def self_test() -> int:
     experimental_again = list(experimental_transforms(sample_lp17))
     check("экспериментальные преобразования детерминированы",
           experimental == experimental_again)
+    numeric_streams = dict(_exp_numeric_streams(8))
+    check("числовые потоки совпадают с начальными членами известных последовательностей",
+          numeric_streams["Pell sequence"][:5] == [1, 2, 5, 12, 0]
+          and numeric_streams["Bell sequence"][:5] == [1, 1, 2, 5, 15]
+          and numeric_streams["Stirling numbers S(n,3)"][:4] == [0, 0, 0, 1]
+          and numeric_streams["Jacobsthal sequence"][:4] == [1, 3, 5, 11]
+          and numeric_streams["Mersenne sequence"][:4] == [3, 7, 15, 2])
     by_name = dict(experimental)
     check("Bifid и Trifid выполняют нетривиальную fractionation",
           by_name["EXP41 Bifid coordinate fractionation"] != sample_lp17
