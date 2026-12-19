@@ -1,0 +1,28 @@
+name: LP17 validation
+
+on:
+  push:
+    branches:
+      - main
+      - lp17-2.9-validation
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  python-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile
+        run: python -m py_compile start.py validate_results.py
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v

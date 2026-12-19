@@ -1,0 +1,63 @@
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+import validate_results as vr
+
+
+class ValidationDiagnosticsTests(unittest.TestCase):
+    def test_common_ngram_score_is_deterministic(self):
+        self.assertEqual(
+            vr.common_ngram_score("THEQUICKBROWNFOX"),
+            vr.common_ngram_score("THEQUICKBROWNFOX"),
+        )
+
+    def test_permutation_test_is_reproducible(self):
+        a = vr.permutation_test("THEQUICKBROWNFOX", 40, random.Random(7))
+        b = vr.permutation_test("THEQUICKBROWNFOX", 40, random.Random(7))
+        self.assertEqual(a, b)
+        self.assertGreaterEqual(a["permutation_p"], 1 / 41)
+
+    def test_candidate_parser_extracts_metadata(self):
+        content = """LP17 — РЕЗУЛЬТАТ ПОИСКА
+Оценка эвристики: 61.25/100
+Покрытие словарём: 82.0%
+Распознано слов: 8
+Цепочка преобразований: AUTO KEY VIG / period=120 / key=ᚠᚢᚦ
+
+=== КАНДИДАТ (A-Z) ===
+THEQUICKBROWNFOX
+
+=== СЕГМЕНТАЦИЯ ===
+THE QUICK BROWN FOX
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "candidate.txt"
+            path.write_text(content, encoding="utf-8")
+            item = vr.read_candidate(path)
+        self.assertIsNotNone(item)
+        self.assertEqual(item["period"], 120)
+        self.assertEqual(item["key"], "ᚠᚢᚦ")
+        self.assertEqual(item["saved_score"], 61.25)
+        self.assertEqual(item["text"], "THEQUICKBROWNFOX")
+
+    def test_analyze_deduplicates_identical_plaintexts(self):
+        content = """Оценка эвристики: 60/100
+Цепочка преобразований: AUTO KEY VIG / period=120
+=== КАНДИДАТ (A-Z) ===
+THEQUICKBROWNFOX
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("a.txt", "b.txt"):
+                (root / name).write_text(content, encoding="utf-8")
+            report = vr.analyze(root.glob("*.txt"), 10, 3)
+        self.assertEqual(report["input_files"], 2)
+        self.assertEqual(report["unique_plaintexts"], 1)
+        self.assertEqual(len(report["candidates"]), 1)
+        self.assertTrue(report["candidates"][0]["long_key_warning"])
+
+
+if __name__ == "__main__":
+    unittest.main()
