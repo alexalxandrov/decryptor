@@ -10,3 +10,7 @@ lp17_*_roots.json.gz
 lp17_*_key_candidates.jsonl
 lp17_results.sqlite3*
 journal.log
+
+# Large local full-search experiments (logs, SQLite, checkpoints, manifests)
+lp17_null_*/
+lp17_overnight_*/

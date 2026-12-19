@@ -96,6 +96,44 @@ THEQUICKBROWNFOX
         self.assertEqual(ns.empirical_p_value(10.0, [10.0, 20.0, 30.0]), 1.0)
 
 
+    def test_resume_manifest_accepts_identical_configuration(self):
+        import null_search as ns
+
+        expected = {
+            "source_sha256": "abc",
+            "controls_requested": 20,
+            "hours_per_run": 0.4,
+        }
+        ns.validate_resume_manifest(dict(expected), expected)
+
+    def test_resume_manifest_rejects_changed_configuration(self):
+        import null_search as ns
+
+        with self.assertRaisesRegex(ValueError, "hours_per_run"):
+            ns.validate_resume_manifest(
+                {"source_sha256": "abc", "controls_requested": 20,
+                 "hours_per_run": 0.25},
+                {"source_sha256": "abc", "controls_requested": 20,
+                 "hours_per_run": 0.4},
+            )
+
+    def test_archive_interrupted_trial_preserves_partial_logs(self):
+        import null_search as ns
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            trial = root / "control_003"
+            trial.mkdir()
+            log = trial / "run.log"
+            log.write_text("partial log", encoding="utf-8")
+
+            archived = ns.archive_interrupted_trial(trial)
+
+            self.assertIsNotNone(archived)
+            self.assertFalse(trial.exists())
+            self.assertEqual((archived / "run.log").read_text(encoding="utf-8"),
+                             "partial log")
+
     def test_score_component_rebuild_matches_search_scorer(self):
         import validate_results as vr
         import start as lp

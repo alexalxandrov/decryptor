@@ -23,6 +23,8 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile
-        run: python -m py_compile start.py validate_results.py
+        run: python -m py_compile start.py validate_results.py null_search.py
+      - name: Check overnight runner syntax
+        run: bash -n run_lp17_overnight.sh
       - name: Unit tests
         run: python -m unittest discover -s tests -v
