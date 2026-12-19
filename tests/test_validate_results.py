@@ -59,5 +59,42 @@ THEQUICKBROWNFOX
         self.assertTrue(report["candidates"][0]["long_key_warning"])
 
 
+    def test_randomized_control_preserves_histogram_and_layout(self):
+        import collections
+        import start as lp
+        import null_search as ns
+
+        source = lp.PAGE17_DEFAULT
+        randomized = ns.randomized_transcription(source, random.Random(17029))
+        source_values, source_unknown = lp.parse_runes(source)
+        control_values, control_unknown = lp.parse_runes(randomized)
+        self.assertFalse(source_unknown)
+        self.assertFalse(control_unknown)
+        self.assertEqual(collections.Counter(source_values), collections.Counter(control_values))
+        self.assertEqual(len(source), len(randomized))
+        for before, after in zip(source, randomized):
+            self.assertEqual(before in lp.RUNE_TO_INDEX, after in lp.RUNE_TO_INDEX)
+            if before not in lp.RUNE_TO_INDEX:
+                self.assertEqual(before, after)
+        self.assertEqual(
+            lp.transcription_group_lengths(source),
+            lp.transcription_group_lengths(randomized),
+        )
+
+    def test_randomized_control_is_reproducible(self):
+        import start as lp
+        import null_search as ns
+
+        a = ns.randomized_transcription(lp.PAGE17_DEFAULT, random.Random(17029))
+        b = ns.randomized_transcription(lp.PAGE17_DEFAULT, random.Random(17029))
+        self.assertEqual(a, b)
+
+    def test_empirical_p_value_uses_plus_one_correction(self):
+        import null_search as ns
+
+        self.assertEqual(ns.empirical_p_value(90.0, [10.0, 20.0, 30.0]), 0.25)
+        self.assertEqual(ns.empirical_p_value(10.0, [10.0, 20.0, 30.0]), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
