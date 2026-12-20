@@ -51,13 +51,18 @@ class VisualizeLP17Tests(unittest.TestCase):
         self.assertIn('id="matrix"', page)
         self.assertNotIn('src="http', page)
         if shutil.which("node"):
-            scripts = re.findall(r"<script>([\s\S]*?)</script>", page)
-            self.assertEqual(len(scripts), 1)
+            static_path = Path(__file__).resolve().parents[1] / "lp17_visual_report.html"
+            pages = [page]
+            if static_path.is_file():
+                pages.append(static_path.read_text(encoding="utf-8"))
             with tempfile.TemporaryDirectory() as tmp:
-                js = Path(tmp) / "dashboard.js"
-                js.write_text(scripts[0], encoding="utf-8")
-                subprocess.run(["node", "--check", str(js)], check=True,
-                               capture_output=True, text=True)
+                for index, html_page in enumerate(pages):
+                    scripts = re.findall(r"<script>([\s\S]*?)</script>", html_page)
+                    self.assertEqual(len(scripts), 1)
+                    js = Path(tmp) / f"dashboard_{index}.js"
+                    js.write_text(scripts[0], encoding="utf-8")
+                    subprocess.run(["node", "--check", str(js)], check=True,
+                                   capture_output=True, text=True)
 
     def test_payload_builds_similarity_and_near_duplicate_groups(self):
         report = {
