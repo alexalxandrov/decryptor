@@ -1,10 +1,16 @@
 import unittest
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
 
 from visualize_lp17 import (
     build_payload,
     levenshtein_similarity,
     letters_only,
     window_ngram_profile,
+    render,
 )
 
 
@@ -24,6 +30,34 @@ class VisualizeLP17Tests(unittest.TestCase):
         self.assertEqual(profile[-1]["end"], 120)
         self.assertTrue(all(0 <= x["bigram"] <= 100 for x in profile))
         self.assertTrue(all(0 <= x["trigram"] <= 100 for x in profile))
+
+    def test_render_creates_self_contained_dashboard_and_valid_javascript(self):
+        payload = build_payload({
+            "source_commit": "abc123",
+            "candidates": [
+                {"file": "a.txt", "plaintext": "THEQUICKBROWNFOX", "period": 12,
+                 "method": "VIG", "quadgram_score": 80, "recomputed_score_external_quadgram": 70,
+                 "saved_coverage_pct": 90, "recomputed_dictionary_coverage_pct": 50,
+                 "segmentation": "THE QUICK"},
+                {"file": "b.txt", "plaintext": "THEQUICKBROWNFOX", "period": 12,
+                 "method": "VIG", "quadgram_score": 79, "recomputed_score_external_quadgram": 69,
+                 "saved_coverage_pct": 89, "recomputed_dictionary_coverage_pct": 49,
+                 "segmentation": "THE QUICK"},
+            ],
+        })
+        page = render(payload)
+        self.assertIn("LP17 — визуальная диагностика", page)
+        self.assertIn('id="payload"', page)
+        self.assertIn('id="matrix"', page)
+        self.assertNotIn('src="http', page)
+        if shutil.which("node"):
+            scripts = re.findall(r"<script>([\s\S]*?)</script>", page)
+            self.assertEqual(len(scripts), 1)
+            with tempfile.TemporaryDirectory() as tmp:
+                js = Path(tmp) / "dashboard.js"
+                js.write_text(scripts[0], encoding="utf-8")
+                subprocess.run(["node", "--check", str(js)], check=True,
+                               capture_output=True, text=True)
 
     def test_payload_builds_similarity_and_near_duplicate_groups(self):
         report = {
