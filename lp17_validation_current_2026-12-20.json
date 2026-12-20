@@ -37,7 +37,14 @@
     "long_key_warning_count": 26,
     "min_permutation_p": 0.000999,
     "min_bonferroni_p": 0.025974,
-    "candidates_bonferroni_p_below_0_05": 26
+    "candidates_bonferroni_p_below_0_05": 26,
+    "saved_dictionary_coverage_median_pct": 92.239,
+    "saved_dictionary_coverage_min_pct": 88.724,
+    "saved_dictionary_coverage_max_pct": 94.985,
+    "saved_minus_recomputed_coverage_median_pp": 42.434,
+    "saved_minus_recomputed_coverage_min_pp": 35.015,
+    "saved_minus_recomputed_coverage_max_pp": 47.647,
+    "mean_saved_minus_recomputed_coverage_pp": 41.952
   },
   "period_counts": {
     "120": 1,
