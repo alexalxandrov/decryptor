@@ -61,8 +61,9 @@ class VisualizeLP17Tests(unittest.TestCase):
                     self.assertEqual(len(scripts), 1)
                     js = Path(tmp) / f"dashboard_{index}.js"
                     js.write_text(scripts[0], encoding="utf-8")
-                    subprocess.run(["node", "--check", str(js)], check=True,
-                                   capture_output=True, text=True)
+                    result = subprocess.run(["node", "--check", str(js)],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
     def test_payload_builds_similarity_and_near_duplicate_groups(self):
         report = {
