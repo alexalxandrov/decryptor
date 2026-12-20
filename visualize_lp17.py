@@ -67,7 +67,8 @@ def window_ngram_profile(text: str, window: int = 48, step: int = 12) -> list[di
         chunk = clean[start:start + window]
         bg = sum(chunk[i:i+2] in COMMON_BIGRAMS for i in range(len(chunk)-1)) / max(1, len(chunk)-1)
         tg = sum(chunk[i:i+3] in COMMON_TRIGRAMS for i in range(len(chunk)-2)) / max(1, len(chunk)-2)
-        output.append({"start": start, "bigram": 100*bg, "trigram": 100*tg})
+        output.append({"start": start, "end": start + len(chunk),
+                       "bigram": 100*bg, "trigram": 100*tg})
     return output
 
 
