@@ -20,7 +20,7 @@ echo "[LP17] Budget: $CONTROLS controls + 1 real run, $HOURS_PER_RUN h each"
 echo "[LP17] Workers: $WORKERS | Beam width: $BEAM_WIDTH | Seed: $SEED"
 
 echo "[1/3] Python syntax check"
-"$PYTHON" -m py_compile start.py validate_results.py null_search.py
+"$PYTHON" -m py_compile start.py validate_results.py null_search.py visualize_lp17.py
 
 echo "[2/3] Unit tests and application self-test"
 "$PYTHON" -m unittest discover -s tests -v
