@@ -2511,25 +2511,42 @@ def _select_initial_beam(roots: Sequence[Candidate], width: int) -> List[Candida
     return chosen[:width]
 
 
+def _checkpoint_json_safe(value):
+    """Replace non-finite floats with JSON null recursively."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _checkpoint_json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_checkpoint_json_safe(item) for item in value]
+    return value
+
+
 def _load_checkpoint(path: Path) -> Optional[dict]:
     try:
         if not path.is_file():
             return None
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        # The exact-key phase uses -inf as its initial best score. Strict JSON
+        # stores this sentinel as null; restore it before arithmetic resumes.
+        if data.get("current_period_best_score") is None:
+            data["current_period_best_score"] = float("-inf")
+        return data
     except (OSError, ValueError, TypeError):
         return None
 
 
 def _save_checkpoint(path: Path, state: dict) -> None:
-    """Атомарная контрольная точка: после аварии остаётся старая или новая версия."""
+    """Атомарная контрольная точка в строгом JSON-формате."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".tmp")
-    payload = dict(state)
+    payload = _checkpoint_json_safe(dict(state))
     payload["checkpoint_version"] = 1
     payload["saved_at"] = _dt.datetime.now().astimezone().isoformat(timespec="seconds")
     with temp.open("w", encoding="utf-8", newline="\n") as handle:
-        json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"))
+        json.dump(payload, handle, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(temp, path)
