@@ -46,7 +46,7 @@ function cover(){
 function heat(v){const t=Math.max(0,Math.min(1,(v-.2)/.8)),a=[24,35,47],b=[235,165,83];return 'rgb('+a.map((x,i)=>Math.round(x+(b[i]-x)*t)).join(',')+')'}
 function matrix(){
  const n=D.count,cell=17,left=42,top=12;let s='';
- for(let i=0;i<n;i++){s+=st(left+i*cell+cell/2,9,D.candidates[i].id,7)+st(left-6,top+i*cell+12,D.candidates[i].id,7,'end');for(let j=0;j<n;j++){const v=D.similarity[i][j];s+='<rect x="'+(left+j*cell)+'" y="'+(top+i*cell)+'" width="16" height="16" rx="2" fill="'+heat(v)+'" onclick="choose('+i+')"><title>'+D.candidates[i].id+' × '+D.candidates[j].id+': '+fmt(v*100,1)+'%</title></rect>'}}}
+ for(let i=0;i<n;i++){s+=st(left+i*cell+cell/2,9,D.candidates[i].id,7)+st(left-6,top+i*cell+12,D.candidates[i].id,7,'end');for(let j=0;j<n;j++){const v=D.similarity[i][j];s+='<rect x="'+(left+j*cell)+'" y="'+(top+i*cell)+'" width="16" height="16" rx="2" fill="'+heat(v)+'" onclick="choose('+i+')"><title>'+D.candidates[i].id+' × '+D.candidates[j].id+': '+fmt(v*100,1)+'%</title></rect>'}}
  $('matrix').innerHTML=s;$('groups').textContent=D.near_duplicate_groups.length?'Группы со сходством ≥ 90%: '+D.near_duplicate_groups.map(g=>g.join(', ')).join(' · '):'Пар с пороговым сходством не найдено.';
 }
 function cur(){return D.candidates[Number($('picker').value)||0]}
