@@ -207,7 +207,6 @@ function drawMatrix(){
  const n=D.count,cell=17,left=42,top=12;let s='';
  for(let i=0;i<n;i++){s+=st(left+i*cell+cell/2,9,D.candidates[i].id,7)+st(left-6,top+i*cell+12,D.candidates[i].id,7,'end');
   for(let j=0;j<n;j++){const v=D.similarity[i][j];s+='<rect x="'+(left+j*cell)+'" y="'+(top+i*cell)+'" width="16" height="16" rx="2" fill="'+heat(v)+'" onclick="choose('+i+')"><title>'+D.candidates[i].id+' × '+D.candidates[j].id+': '+fmt(v*100,1)+'%</title></rect>'}}
- }
  $('matrix').innerHTML=s;
  $('groups').textContent=D.near_duplicate_groups.length?'Почти одинаковые группы (≥ '+fmt(D.similarity_threshold*100,0)+'%): '+D.near_duplicate_groups.map(g=>g.join(', ')).join(' · '):'Пар с пороговым сходством не найдено.';
 }
